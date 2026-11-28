@@ -35,7 +35,9 @@ req_ens <- request("https://ensemble-api.open-meteo.com/v1/ensemble") |>
     models = "ecmwf_aifs025_ensemble",
     timezone = "Europe/Berlin",
     forecast_days = 15
-  )
+  ) |>
+  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
+  req_timeout(60)
 
 req_sing <- request("https://api.open-meteo.com/v1/forecast") |>
   req_url_query(
@@ -46,7 +48,9 @@ req_sing <- request("https://api.open-meteo.com/v1/forecast") |>
     models = "ecmwf_ifs",
     timezone = "Europe/Berlin",
     forecast_days = 15
-  )
+  ) |>
+  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
+  req_timeout(60)
 
 req_arome <- request("https://api.open-meteo.com/v1/forecast") |>
   req_url_query(
@@ -57,12 +61,12 @@ req_arome <- request("https://api.open-meteo.com/v1/forecast") |>
     models = "geosphere_arome_austria",
     timezone = "Europe/Berlin",
     forecast_days = 15
-  )
-
-# Perform both requests concurrently ----------------------------------------
-resps <- req_perform_parallel(list(req_ens, req_sing, req_arome)) |>
+  ) |>
   req_retry(max_tries = 5, retry_on_failure = TRUE) |>
   req_timeout(60)
+
+# Perform both requests concurrently ----------------------------------------
+resps <- req_perform_parallel(list(req_ens, req_sing, req_arome))
 
 aifs_ens <- resp_body_json(resps[[1]], simplifyVector = TRUE)
 ifs_sing <- resp_body_json(resps[[2]], simplifyVector = TRUE)
