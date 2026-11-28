@@ -19,7 +19,8 @@ coord <- data.frame(city = "Zams", country = "Austria", lat = 47.158, long = 10.
 # Get elevation -----------------------------------------------------------
 elev <- request("https://api.open-meteo.com/v1/elevation") |>
   req_url_query(latitude = coord$lat, longitude = coord$long) |>
-  req_retry(max_tries = 3) |>
+  req_retry(max_tries = 5, retry_on_failure = TRUE) |> |>
+  req_timeout(60) |>
   req_perform() |>
   resp_body_json(simplifyVector = TRUE) |>
   _$elevation
@@ -35,7 +36,8 @@ req_ens <- request("https://ensemble-api.open-meteo.com/v1/ensemble") |>
     timezone = "Europe/Berlin",
     forecast_days = 15
   ) |>
-  req_retry(max_tries = 3)
+  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
+  req_timeout(60)
 
 req_sing <- request("https://api.open-meteo.com/v1/forecast") |>
   req_url_query(
@@ -47,7 +49,8 @@ req_sing <- request("https://api.open-meteo.com/v1/forecast") |>
     timezone = "Europe/Berlin",
     forecast_days = 15
   ) |>
-  req_retry(max_tries = 3)
+  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
+  req_timeout(60)
 
 req_arome <- request("https://api.open-meteo.com/v1/forecast") |>
   req_url_query(
@@ -59,7 +62,8 @@ req_arome <- request("https://api.open-meteo.com/v1/forecast") |>
     timezone = "Europe/Berlin",
     forecast_days = 15
   ) |>
-  req_retry(max_tries = 3)
+  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
+  req_timeout(60)
 
 # Perform both requests concurrently ----------------------------------------
 resps <- req_perform_parallel(list(req_ens, req_sing, req_arome))
