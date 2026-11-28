@@ -122,8 +122,8 @@ bands <- na.omit(bands)
 tinytheme(gap.main = 2)
 dir.create("output", showWarnings = FALSE)
 
-showtext.opts(dpi = 300)
-showtext.auto()
+showtext_opts(dpi = 300)
+showtext_auto()
 agg_png(
   filename = "output/snowfall-forecast.png",
   width = 12,
@@ -320,4 +320,4 @@ tinyplot_add(
   empty = FALSE
 )
 dev.off()
-showtext.auto(FALSE)
+showtext_auto(FALSE)
