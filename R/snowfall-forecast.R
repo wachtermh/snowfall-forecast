@@ -8,7 +8,7 @@ library(lubridate)
 library(collapse)
 library(tinyplot)
 library(plyr)
-library(tidygeocoder)
+# library(tidygeocoder)
 library(ragg)
 library(showtext)
 
