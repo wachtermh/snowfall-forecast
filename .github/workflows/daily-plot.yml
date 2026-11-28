@@ -12,9 +12,10 @@ jobs:
   plot:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: eddelbuettel/github-actions/r2u-setup@master
+      - name: Setup R (r-ci)
+        uses: eddelbuettel/github-actions/r-ci@master
 
       - name: Install R packages
         run: Rscript -e 'install.packages(c("data.table", "httr2", "lubridate", "collapse", "tinyplot", "plyr", "tidygeocoder", "ragg", "showtext"))'
@@ -23,7 +24,7 @@ jobs:
         run: Rscript R/snowfall-forecast.R
 
       - name: Upload plot as artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: plot
           path: output/snowfall-forecast.png
