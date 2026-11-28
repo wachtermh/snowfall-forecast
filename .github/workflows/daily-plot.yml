@@ -1,0 +1,37 @@
+name: daily-plot
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  plot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: eddelbuettel/github-actions/r2u-setup@master
+
+      - name: Install R packages
+        run: Rscript -e 'install.packages(c("data.table", "httr2", "lubridate", "collapse", "tinyplot", "plyr", "tidygeocoder", "ragg", "showtext"))'
+
+      - name: Run script
+        run: Rscript R/snowfall-forecast.R
+
+      - name: Upload plot as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plot
+          path: output/snowfall-forecast.png
+
+      - name: Commit updated plot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add output/snowfall-forecast.png
+          git diff --cached --quiet || git commit -m "Update plot $(date -u +%F)"
+          git push
