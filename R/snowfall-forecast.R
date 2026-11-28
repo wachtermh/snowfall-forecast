@@ -19,7 +19,7 @@ coord <- data.frame(city = "Zams", country = "Austria", lat = 47.158, long = 10.
 # Get elevation -----------------------------------------------------------
 elev <- request("https://api.open-meteo.com/v1/elevation") |>
   req_url_query(latitude = coord$lat, longitude = coord$long) |>
-  req_retry(max_tries = 5, retry_on_failure = TRUE) |> |>
+  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
   req_timeout(60) |>
   req_perform() |>
   resp_body_json(simplifyVector = TRUE) |>
