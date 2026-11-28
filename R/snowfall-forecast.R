@@ -120,7 +120,7 @@ dir.create("output", showWarnings = FALSE)
 showtext.opts(dpi = 300)
 showtext.auto()
 agg_png(
-  filename = "output/snow.png",
+  filename = "output/snowfall-forecast.png",
   width = 12,
   height = 8,
   res = 300,
