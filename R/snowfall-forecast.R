@@ -13,7 +13,8 @@ library(ragg)
 library(showtext)
 
 # Get coordinates ---------------------------------------------------------
-coord <- geo(city = "Zams", country = "Austria")
+# coord <- geo(city = "Zams", country = "Austria")
+coord <- data.frame(city = "Zams", country = "Austria", lat = 47.158, long = 10.589)
 
 # Get elevation -----------------------------------------------------------
 elev <- request("https://api.open-meteo.com/v1/elevation") |>
