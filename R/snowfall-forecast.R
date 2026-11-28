@@ -152,7 +152,7 @@ title("Accumulated Snowfall [cm]", line = 3, adj = 0)
 
 mtext(
   paste0(
-    "ECMFW AIFS ENS Prediction (51 Members); Init: ",
+    "ECMWF AIFS ENS Prediction (51 Members); Init: ",
     format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
     "\n",
     coord$city,
