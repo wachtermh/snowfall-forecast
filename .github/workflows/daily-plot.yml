@@ -2,7 +2,7 @@ name: daily-plot
 
 on:
   schedule:
-    - cron: "11 09 * * *"
+    - cron: "30 09 * * *"
   workflow_dispatch:
 
 permissions:
