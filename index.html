@@ -6,14 +6,14 @@
   <title>Snowfall forecast</title>
   <style>
     body{margin:0;font-family:sans-serif}
-    img{max-width:min(100%, 1000px);height:auto;display:block;margin:auto}
+    iframe{display:block;width:100%;max-width:1400px;height:620px;border:0;margin:auto}
   </style>
 </head>
 <body>
-  <img id="plot" alt="Snowfall forecast">
+  <iframe id="plot" title="Snowfall forecast"></iframe>
   <script>
     document.getElementById("plot").src =
-      "output/snowfall-forecast.png?t=" + Date.now();
+      "output/snowfall-forecast.html?t=" + Date.now();
   </script>
 </body>
 </html>
