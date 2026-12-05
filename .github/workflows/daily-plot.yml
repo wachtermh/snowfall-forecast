@@ -16,7 +16,7 @@ jobs:
         uses: eddelbuettel/github-actions/r-ci@master
 
       - name: Install R packages
-        run: Rscript -e 'install.packages(c("data.table", "httr2", "lubridate", "collapse", "tinyplot", "plyr", "tidygeocoder", "ragg", "showtext"))'
+        run: Rscript -e 'install.packages(c("data.table", "httr2", "lubridate", "collapse", "highcharter", "htmltools"))'
 
       - name: Run script
         run: Rscript R/snowfall-forecast.R
@@ -25,13 +25,13 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: plot
-          path: output/snowfall-forecast.png
+          path: output/
 
       - name: Commit updated plot
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add output/snowfall-forecast.png
+          git add output/snowfall-forecast.html output/lib
           git diff --cached --quiet || git commit -m "Update plot $(date -u +%F)"
           git pull --rebase origin main
           git push origin main
