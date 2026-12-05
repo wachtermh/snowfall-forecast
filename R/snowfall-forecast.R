@@ -6,318 +6,335 @@ library(data.table)
 library(httr2)
 library(lubridate)
 library(collapse)
-library(tinyplot)
-library(plyr)
 # library(tidygeocoder)
-library(ragg)
-library(showtext)
+library(highcharter)
+library(htmltools)
 
 # Get coordinates ---------------------------------------------------------
 # coord <- geo(city = "Zams", country = "Austria")
 coord <- data.frame(city = "Zams", country = "Austria", lat = 47.158, long = 10.589)
 
-# Get elevation -----------------------------------------------------------
-elev <- request("https://api.open-meteo.com/v1/elevation") |>
-  req_url_query(latitude = coord$lat, longitude = coord$long) |>
-  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
-  req_timeout(60) |>
-  req_perform() |>
-  resp_body_json(simplifyVector = TRUE) |>
-  _$elevation
+# Get elevation (valley) --------------------------------------------------
+# elev_valley <- request("https://api.open-meteo.com/v1/elevation") |>
+#   req_url_query(latitude = coord$lat, longitude = coord$long) |>
+#   req_retry(max_tries = 3) |>
+#   req_perform() |>
+#   resp_body_json(simplifyVector = TRUE) |>
+#   _$elevation
+
+# Elevations to compare (left panel, right panel) ---------------------------
+elevs <- c(768, 2208)
 
 # Build requests (don't perform yet) ---------------------------------------
-req_ens <- request("https://ensemble-api.open-meteo.com/v1/ensemble") |>
-  req_url_query(
-    latitude = coord$lat,
-    longitude = coord$long,
-    elevation = elev,
-    hourly = "snowfall",
-    models = "ecmwf_aifs025_ensemble",
-    timezone = "Europe/Berlin",
-    forecast_days = 15
-  ) |>
-  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
-  req_timeout(60)
+make_req <- function(url, model, elev, days = 15) {
+  request(url) |>
+    req_url_query(
+      latitude = coord$lat,
+      longitude = coord$long,
+      elevation = elev,
+      hourly = "snowfall",
+      models = model,
+      timezone = "Europe/Berlin",
+      forecast_days = days
+    ) |>
+    req_retry(max_tries = 3)
+}
 
-req_sing <- request("https://api.open-meteo.com/v1/forecast") |>
-  req_url_query(
-    latitude = coord$lat,
-    longitude = coord$long,
-    elevation = elev,
-    hourly = "snowfall",
-    models = "ecmwf_ifs",
-    timezone = "Europe/Berlin",
-    forecast_days = 15
-  ) |>
-  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
-  req_timeout(60)
+# 3 requests (AIFS ensemble, IFS, C-LAEF) per elevation
+build_reqs <- function(elev) {
+  list(
+    make_req(
+      "https://ensemble-api.open-meteo.com/v1/ensemble",
+      "ecmwf_aifs025_ensemble",
+      elev
+    ),
+    make_req("https://api.open-meteo.com/v1/forecast", "ecmwf_ifs", elev),
+    make_req(
+      "https://api.open-meteo.com/v1/forecast",
+      "geosphere_seamless",
+      elev,
+      days = 2
+    )
+  )
+}
 
-req_arome <- request("https://api.open-meteo.com/v1/forecast") |>
-  req_url_query(
-    latitude = coord$lat,
-    longitude = coord$long,
-    elevation = elev,
-    hourly = "snowfall",
-    models = "geosphere_arome_austria",
-    timezone = "Europe/Berlin",
-    forecast_days = 15
-  ) |>
-  req_retry(max_tries = 5, retry_on_failure = TRUE) |>
-  req_timeout(60)
+# Perform all 6 requests concurrently ----------------------------------------
+reqs <- unlist(lapply(elevs, build_reqs), recursive = FALSE)
+resps <- req_perform_parallel(reqs)
 
-# Perform both requests concurrently ----------------------------------------
-resps <- req_perform_parallel(list(req_ens, req_sing, req_arome))
+# Helpers ---------------------------------------------------------------------
+# Highcharts works in UTC milliseconds. Treating the Berlin wall-clock time
+# as UTC makes axis labels and tooltips show local (Berlin) time.
+to_ms <- function(x) as.numeric(force_tz(x, "UTC")) * 1000
 
-aifs_ens <- resp_body_json(resps[[1]], simplifyVector = TRUE)
-ifs_sing <- resp_body_json(resps[[2]], simplifyVector = TRUE)
-arome <- resp_body_json(resps[[3]], simplifyVector = TRUE)
+parse_hourly <- function(resp) {
+  dt <- setDT(resp_body_json(resp, simplifyVector = TRUE)$hourly)
+  dt[, time := ymd_hm(time, tz = "Europe/Berlin")]
+  dt
+}
 
-# Build data.table directly - no unlist loop, no extra copy ----------------
-aifs_ens <- setDT(aifs_ens$hourly)[, time := ymd_hm(time, tz = "Europe/Berlin")]
-ifs_sing <- setDT(ifs_sing$hourly)[, time := ymd_hm(time, tz = "Europe/Berlin")]
-arome <- setDT(arome$hourly)[, time := ymd_hm(time, tz = "Europe/Berlin")]
+to_long <- function(dt) {
+  melt(
+    data = dt,
+    id.vars = "time",
+    measure.vars = patterns("^snowfall"),
+    variable.name = "member"
+  )
+}
 
-aifs_ens_long <- melt(
-  data = aifs_ens,
-  id.vars = "time",
-  measure.vars = patterns("^snowfall"),
-  variable.name = "member"
-)
+# Cumulative sum of a single run; NAs dropped BEFORE the cumsum so NAs at the
+# start or after the model horizon can't turn the whole series into NA
+cum_df <- function(long) {
+  as.data.frame(
+    long[!is.na(value), .(t = to_ms(time), y = cumsum(value))]
+  )
+}
 
-ifs_sing_long <- melt(
-  data = ifs_sing,
-  id.vars = "time",
-  measure.vars = patterns("^snowfall"),
-  variable.name = "member"
-)
+# Process one elevation (i = index into `elevs`) --------------------------------
+process_elev <- function(i) {
+  r <- resps[(3 * (i - 1) + 1):(3 * i)]
+  
+  # AIFS ensemble -> cumulative sum -> percentile bands
+  ens_long <- to_long(parse_hourly(r[[1]]))
+  ens_long[, cum_value := fcumsum(value), by = .(member)]
+  
+  bands <- ens_long[,
+                    .(
+                      min = fmin(cum_value),
+                      p10 = fquantile(cum_value, 0.1),
+                      p25 = fquantile(cum_value, 0.25),
+                      p50 = fquantile(cum_value, 0.5),
+                      p75 = fquantile(cum_value, 0.75),
+                      p90 = fquantile(cum_value, 0.9),
+                      max = fmax(cum_value)
+                    ),
+                    by = .(time)
+  ]
+  bands <- na.omit(bands)
+  bands[, t := to_ms(time)]
+  
+  ifs <- cum_df(to_long(parse_hourly(r[[2]])))
+  c_laef <- cum_df(to_long(parse_hourly(r[[3]])))
+  
+  message(
+    "Elevation ",
+    elevs[i],
+    " m: C-LAEF rows = ",
+    nrow(c_laef),
+    ", IFS rows = ",
+    nrow(ifs)
+  )
+  
+  list(
+    elev = elevs[i],
+    bands = as.data.frame(bands),
+    ifs = ifs,
+    c_laef = c_laef
+  )
+}
 
-arome_long <- melt(
-  data = arome,
-  id.vars = "time",
-  measure.vars = patterns("^snowfall"),
-  variable.name = "member"
-)
+res <- lapply(seq_along(elevs), process_elev)
 
-# Cumulative sum -----------------------------------------------------------
-aifs_ens_long[, cum_value := fcumsum(value), by = .(member)]
-ifs_sing_long[, cum_value := fcumsum(value), by = .(member)]
-arome_long[, cum_value := fcumsum(value), by = .(member)]
+# Axis / colour settings ---------------------------------------------------------
+day_ms <- 24 * 3600 * 1000
 
-# Percentile bands --------------------------------------------------------
-bands <- aifs_ens_long[,
-  .(
-    min = fmin(cum_value),
-    p10 = fquantile(cum_value, 0.1),
-    p25 = fquantile(cum_value, 0.25),
-    p50 = fquantile(cum_value, 0.5),
-    p75 = fquantile(cum_value, 0.75),
-    p90 = fquantile(cum_value, 0.9),
-    max = fmax(cum_value)
-  ),
-  by = .(time)
-]
-bands <- na.omit(bands)
+# Colours (same as the original; lightest = outer band)
+col_outer <- "#A5C8B6"
+col_mid <- "#7AAF9A"
+col_inner <- "#409170"
 
-# Plot --------------------------------------------------------------------
-tinytheme(gap.main = 2)
-dir.create("output", showWarnings = FALSE)
-
-showtext_opts(dpi = 300)
-showtext_auto()
-agg_png(
-  filename = "output/snowfall-forecast.png",
-  width = 12,
-  height = 8,
-  res = 300,
-  units = "in"
-)
-tinyplot(
-  p50 ~ time,
-  data = bands,
-  type = "l",
-  ylim = range(0, round_any(max(bands$max), 10, ceiling) + 5, na.rm = TRUE),
-  col = "black", # "#2D6BA9",
-  lwd = 2,
-  empty = TRUE,
-  xlab = NA,
-  ylab = NA,
-  xaxs = "i",
-  yaxs = "i",
-  axes = FALSE,
-  legend = FALSE,
-  lighten = FALSE
-)
-
-title("Accumulated Snowfall [cm]", line = 3, adj = 0)
-
-mtext(
-  paste0(
+# Chart function ------------------------------------------------------------------
+make_chart <- function(r) {
+  bands <- r$bands
+  
+  # Each panel gets its own y-axis range (at least 10 cm so a dry panel
+  # doesn't collapse to a flat axis)
+  y_top <- max(10, ceiling(max(bands$max, na.rm = TRUE) / 10) * 10)
+  
+  subtitle_txt <- paste0(
     "ECMWF AIFS ENS Prediction (51 Members); Init: ",
-    format(Sys.time(), "%Y-%m-%d %H:%M:%S", tz = "UTC"), " UTC",
-    "\n",
+    format(Sys.time(), "%Y-%m-%d %H:%M:%S", tz = "Europe/Berlin"),
+    "<br>",
     coord$city,
     ", ",
     coord$country,
     "; Elevation: ",
-    elev,
-    " m Lat: ",
+    r$elev,
+    " m",
+    " Lat: ",
     round(coord$lat, 3),
     " Lon: ",
     round(coord$long, 3)
-  ),
-  line = 0.75,
-  adj = 0
-)
+  )
+  
+  hc <- highchart() |>
+    hc_chart(backgroundColor = "white", spacingTop = 15) |>
+    hc_title(
+      text = paste0("Accumulated Snowfall [cm] - ", r$elev, " m"),
+      align = "left",
+      style = list(fontWeight = "bold")
+    ) |>
+    hc_subtitle(text = subtitle_txt, align = "left") |>
+    hc_xAxis(
+      type = "datetime",
+      title = list(text = ""),
+      gridLineWidth = 0, # no vertical grid lines
+      minorGridLineWidth = 0,
+      min = min(bands$t),
+      max = max(bands$t),
+      startOnTick = FALSE,
+      endOnTick = FALSE,
+      tickInterval = day_ms, # major tick every day
+      minorTickInterval = 6 * 3600 * 1000, # minor tick every 6 hours
+      tickLength = 6,
+      minorTickLength = 3,
+      minorTickWidth = 1,
+      tickWidth = 1,
+      lineWidth = 2,
+      lineColor = "black",
+      labels = list(format = "{value:%d %b}", step = 2) # label every 2 days
+    ) |>
+    hc_yAxis(
+      title = list(text = ""), # remove the axis title (NULL is dropped, so Highcharts shows its default "Values")
+      min = 0,
+      max = y_top + 5,
+      tickPositions = seq(0, y_top, 10),
+      gridLineColor = "#E5E5E5",
+      gridLineWidth = 1,
+      minorGridLineWidth = 0,
+      endOnTick = FALSE,
+      lineWidth = 0
+    ) |>
+    # Ensemble bands (outer -> inner), semi-transparent like alpha = 0.4
+    hc_add_series(
+      data = bands,
+      type = "arearange",
+      hcaes(x = t, low = min, high = max),
+      name = "Min - Max",
+      color = col_outer,
+      fillOpacity = 0.6,
+      lineWidth = 0,
+      zIndex = 0
+    ) |>
+    hc_add_series(
+      data = bands,
+      type = "arearange",
+      hcaes(x = t, low = p10, high = p90),
+      name = "P10 - P90",
+      color = col_mid,
+      fillOpacity = 0.6,
+      lineWidth = 0,
+      zIndex = 1
+    ) |>
+    hc_add_series(
+      data = bands,
+      type = "arearange",
+      hcaes(x = t, low = p25, high = p75),
+      name = "P25 - P75",
+      color = col_inner,
+      fillOpacity = 0.6,
+      lineWidth = 0,
+      zIndex = 2
+    ) |>
+    # Median
+    hc_add_series(
+      data = bands,
+      type = "line",
+      hcaes(x = t, y = p50),
+      name = "Ensemble median",
+      color = "black",
+      lineWidth = 2,
+      zIndex = 3
+    )
+  
+  # IFS single run (hidden by default; click legend to show)
+  if (nrow(r$ifs) > 0) {
+    hc <- hc |>
+      hc_add_series(
+        data = r$ifs,
+        type = "line",
+        hcaes(x = t, y = y),
+        name = "ECMWF IFS",
+        color = "blue",
+        lineWidth = 1.5,
+        zIndex = 4,
+        visible = FALSE
+      )
+  } else {
+    warning("IFS has no non-NA snowfall values at ", r$elev, " m - skipped")
+  }
+  
+  # C-LAEF
+  if (nrow(r$c_laef) > 0) {
+    hc <- hc |>
+      hc_add_series(
+        data = r$c_laef,
+        type = "line",
+        hcaes(x = t, y = y),
+        name = "C-LAEF AlpeAdria",
+        color = "red",
+        lineWidth = 2,
+        zIndex = 5
+      )
+  } else {
+    warning(
+      "C-LAEF has no non-NA snowfall values at ",
+      r$elev,
+      " m - skipped"
+    )
+  }
+  
+  hc |>
+    hc_plotOptions(
+      series = list(
+        animation = FALSE,
+        marker = list(enabled = FALSE),
+        states = list(hover = list(lineWidthPlus = 0))
+      )
+    ) |>
+    hc_tooltip(
+      shared = TRUE,
+      formatter = JS(
+        r"(
+        function() {
+          var pts = {};
+          this.points.forEach(function(p) { pts[p.series.name] = p; });
 
-axis(
-  1,
-  at = range(min(bands$time), max(bands$time)),
-  labels = FALSE,
-  lwd = 2,
-  lwd.ticks = 0
-)
+          var row = function(p, label, v) {
+            return '<span style="color:' + p.series.color + '">&#9679;</span> ' +
+                   label + ': <b>' + v.toFixed(1) + ' cm</b><br/>';
+          };
 
-axis(
-  1,
-  at = seq(min(bands$time), max(bands$time), "1 day"),
-  labels = FALSE,
-  lwd = 0,
-  lwd.ticks = 1
-)
+          var s = '<b>' + Highcharts.dateFormat('%a %d %b %H:%M', this.x) + '</b><br/>';
+          var r = pts['Min - Max'];
+          var q = pts['P25 - P75'];
+          var m = pts['Ensemble median'];
 
-axis(
-  1,
-  at = seq(min(bands$time), max(bands$time), "2 days"),
-  labels = format(seq(min(bands$time), max(bands$time), "2 days"), "%d %b"),
-  lwd = 0,
-  lwd.ticks = 1
-)
+          if (r) s += row(r, 'Max', r.point.high);
+          if (q) s += row(q, 'P75', q.point.high);
+          if (m) s += row(m, 'Median', m.y);
+          if (q) s += row(q, 'P25', q.point.low);
+          if (r) s += row(r, 'Min', r.point.low);
 
+          ['ECMWF IFS', 'C-LAEF AlpeAdria'].forEach(function(n) {
+            if (pts[n]) s += row(pts[n], n, pts[n].y);
+          });
+          return s;
+        }
+        )"
+      )
+    ) |>
+    hc_legend(enabled = TRUE, align = "center", verticalAlign = "bottom") |>
+    hc_credits(enabled = FALSE) |>
+    hc_exporting(enabled = TRUE)
+}
 
-hours_6seq <- seq(min(bands$time), max(bands$time), "6 hours")
-minor_ticks <- hours_6seq[format(hours_6seq, "%H:%M") != "00:00"]
+charts <- lapply(res, make_chart)
 
-axis(
-  1,
-  at = minor_ticks,
-  labels = FALSE,
-  tcl = -0.25, # Makes minor ticks shorter so they look distinct
-  lwd = 0,
-  lwd.ticks = 1
-)
+# Side by side ------------------------------------------------------------------
+grid <- hw_grid(charts, ncol = 2, rowheight = 550)
+browsable(grid) # shows in the RStudio viewer / browser
 
-axis(
-  2,
-  at = seq(0, round_any(max(bands$max), 10, ceiling), 10),
-  tick = FALSE,
-  las = 1,
-  mgp = c(3, 1, 0)
-)
-
-abline(
-  h = seq(10, round_any(max(bands$max), 10, ceiling), 10),
-  col = "grey90",
-  lty = 1,
-  lwd = 1
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$min,
-  ymax = bands$max,
-  fill = "#A5C8B6", # "#D0E4FF",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$p10,
-  ymax = bands$p90,
-  fill = "#7AAF9A", # "#99BFEF",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$p25,
-  ymax = bands$p75,
-  fill = "#409170", # "#5295D4",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$min,
-  ymax = bands$p10,
-  fill = "#A5C8B6", # "#D0E4FF",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$p10,
-  ymax = bands$p25,
-  fill = "#7AAF9A", # "#99BFEF",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$p25,
-  ymax = bands$p50,
-  fill = "#409170", # "#5295D4",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$p90,
-  ymax = bands$max,
-  fill = "#A5C8B6", # "#CDE7F7", # "#D0E4FF",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$p75,
-  ymax = bands$p90,
-  fill = "#7AAF9A", # "#9CCDEE", # "#99BFEF",
-  col = NA,
-  empty = FALSE
-)
-
-tinyplot_add(
-  type = type_ribbon(alpha = 0.4),
-  ymin = bands$p50,
-  ymax = bands$p75,
-  fill = "#409170", # "#5BA3D0", # "#5295D4",
-  col = NA,
-  empty = FALSE
-)
-
-# tinyplot_add(
-#   cum_value ~ time,
-#   type = "l",
-#   data = ifs_sing_long,
-#   col = "blue",
-#   empty = FALSE
-# )
-
-tinyplot_add(empty = FALSE)
-
-tinyplot_add(
-  cum_value ~ time,
-  type = "l",
-  data = arome_long,
-  col = "red",
-  empty = FALSE
-)
-dev.off()
-showtext_auto(FALSE)
+# Save ----------------------------------------------------------------------
+dir.create("output", showWarnings = FALSE)
+save_html(grid, "output/snowfall-forecast.html", libdir = "lib")
