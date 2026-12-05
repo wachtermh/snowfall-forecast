@@ -34,7 +34,7 @@ make_req <- function(url, model, elev, days = 15) {
       elevation = elev,
       hourly = "snowfall",
       models = model,
-      timezone = "Europe/Berlin",
+      timezone = "Europe/Vienna",
       forecast_days = days
     ) |>
     req_retry(max_tries = 3)
@@ -63,13 +63,13 @@ reqs <- unlist(lapply(elevs, build_reqs), recursive = FALSE)
 resps <- req_perform_parallel(reqs)
 
 # Helpers ---------------------------------------------------------------------
-# Highcharts works in UTC milliseconds. Treating the Berlin wall-clock time
-# as UTC makes axis labels and tooltips show local (Berlin) time.
+# Highcharts works in UTC milliseconds. Treating the Vienna wall-clock time
+# as UTC makes axis labels and tooltips show local (Vienna) time.
 to_ms <- function(x) as.numeric(force_tz(x, "UTC")) * 1000
 
 parse_hourly <- function(resp) {
   dt <- setDT(resp_body_json(resp, simplifyVector = TRUE)$hourly)
-  dt[, time := ymd_hm(time, tz = "Europe/Berlin")]
+  dt[, time := ymd_hm(time, tz = "Europe/Vienna")]
   dt
 }
 
@@ -153,7 +153,7 @@ make_chart <- function(r) {
   
   subtitle_txt <- paste0(
     "ECMWF AIFS ENS Prediction (51 Members); Init: ",
-    format(Sys.time(), "%Y-%m-%d %H:%M:%S", tz = "Europe/Berlin"),
+    format(Sys.time(), "%Y-%m-%d %H:%M:%S", tz = "Europe/Vienna"),
     "<br>",
     coord$city,
     ", ",
