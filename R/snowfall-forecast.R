@@ -333,7 +333,6 @@ charts <- lapply(res, make_chart)
 
 # Side by side ------------------------------------------------------------------
 grid <- hw_grid(charts, ncol = 2, rowheight = 550)
-browsable(grid) # shows in the RStudio viewer / browser
 
 # Save ----------------------------------------------------------------------
 dir.create("output", showWarnings = FALSE)
