@@ -143,6 +143,8 @@ col_outer <- "#A5C8B6"
 col_mid <- "#7AAF9A"
 col_inner <- "#409170"
 
+init <- format(Sys.time(), "%Y-%m-%d %H:%M:%S", tz = "Europe/Vienna")
+
 # Chart function ------------------------------------------------------------------
 make_chart <- function(r) {
   bands <- r$bands
@@ -153,7 +155,7 @@ make_chart <- function(r) {
   
   subtitle_txt <- paste0(
     "ECMWF AIFS ENS Prediction (51 Members); Init: ",
-    format(Sys.time(), "%Y-%m-%d %H:%M:%S", tz = "Europe/Vienna"),
+    init,
     "<br>",
     coord$city,
     ", ",
