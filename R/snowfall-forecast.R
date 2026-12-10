@@ -10,27 +10,59 @@ library(collapse)
 library(highcharter)
 library(htmltools)
 
-# Get coordinates ---------------------------------------------------------
-# coord <- geo(city = "Zams", country = "Austria")
-coord <- data.frame(city = "Zams", country = "Austria", lat = 47.158, long = 10.589)
+# Locations to compare (one row = one panel) ---------------------------------
+# Each panel has its own coordinates and elevation.
+# Set elev = NA to look the elevation up from the coordinates (Open-Meteo
+# elevation API); set a number to use that elevation instead (e.g. to forecast
+# for a mountain station at a height different from the model terrain).
+# Replace lat/long of the second row with the coordinates of your second spot
+# (currently identical to the first row).
+# Optional: look coordinates up with tidygeocoder, e.g.
+# geo(city = "Zams", country = "Austria")
+locs <- data.frame(
+  city = c("Zams", "Zams"),
+  country = c("Austria", "Austria"),
+  lat = c(47.157867, 47.145620),
+  long = c(10.589388, 10.625389),
+  elev = c(767, 2208)
+)
 
-# Get elevation (valley) --------------------------------------------------
-# elev_valley <- request("https://api.open-meteo.com/v1/elevation") |>
-#   req_url_query(latitude = coord$lat, longitude = coord$long) |>
-#   req_retry(max_tries = 3) |>
-#   req_perform() |>
-#   resp_body_json(simplifyVector = TRUE) |>
-#   _$elevation
+# Get elevation from coordinates ----------------------------------------------
+# One request for all locations (the API accepts comma-separated lists)
+get_elevation <- function(lat, long) {
+  request("https://api.open-meteo.com/v1/elevation") |>
+    req_url_query(latitude = lat, longitude = long, .multi = "comma") |>
+    req_retry(max_tries = 3) |>
+    req_perform() |>
+    resp_body_json(simplifyVector = TRUE) |>
+    _$elevation
+}
 
-# Elevations to compare (left panel, right panel) ---------------------------
-elevs <- c(768, 2208)
+# Only fill in the rows where no elevation was given
+need_elev <- is.na(locs$elev)
+if (any(need_elev)) {
+  locs$elev[need_elev] <- get_elevation(
+    locs$lat[need_elev],
+    locs$long[need_elev]
+  )
+  message(
+    "Looked up elevation for: ",
+    paste0(
+      locs$city[need_elev],
+      " = ",
+      locs$elev[need_elev],
+      " m",
+      collapse = ", "
+    )
+  )
+}
 
 # Build requests (don't perform yet) ---------------------------------------
-make_req <- function(url, model, elev, days = 15) {
+make_req <- function(url, model, lat, long, elev, days = 15) {
   request(url) |>
     req_url_query(
-      latitude = coord$lat,
-      longitude = coord$long,
+      latitude = lat,
+      longitude = long,
       elevation = elev,
       hourly = "snowfall",
       models = model,
@@ -40,26 +72,38 @@ make_req <- function(url, model, elev, days = 15) {
     req_retry(max_tries = 3)
 }
 
-# 3 requests (AIFS ensemble, IFS, C-LAEF) per elevation
-build_reqs <- function(elev) {
+# 3 requests (AIFS ensemble, IFS, C-LAEF) per location (loc = one row of `locs`)
+build_reqs <- function(loc) {
   list(
     make_req(
       "https://ensemble-api.open-meteo.com/v1/ensemble",
       "ecmwf_aifs025_ensemble",
-      elev
+      loc$lat,
+      loc$long,
+      loc$elev
     ),
-    make_req("https://api.open-meteo.com/v1/forecast", "ecmwf_ifs", elev),
     make_req(
       "https://api.open-meteo.com/v1/forecast",
-      "geosphere_seamless",
-      elev,
-      days = 2
+      "ecmwf_ifs",
+      loc$lat,
+      loc$long,
+      loc$elev
+    ),
+    make_req(
+      "https://api.open-meteo.com/v1/forecast",
+      "geosphere_claef_austria",
+      loc$lat,
+      loc$long,
+      loc$elev
     )
   )
 }
 
-# Perform all 6 requests concurrently ----------------------------------------
-reqs <- unlist(lapply(elevs, build_reqs), recursive = FALSE)
+# Perform all requests concurrently ------------------------------------------
+reqs <- unlist(
+  lapply(seq_len(nrow(locs)), function(i) build_reqs(locs[i, ])),
+  recursive = FALSE
+)
 resps <- req_perform_parallel(reqs)
 
 # Helpers ---------------------------------------------------------------------
@@ -90,8 +134,9 @@ cum_df <- function(long) {
   )
 }
 
-# Process one elevation (i = index into `elevs`) --------------------------------
-process_elev <- function(i) {
+# Process one location (i = row index into `locs`) -----------------------------
+process_loc <- function(i) {
+  loc <- locs[i, ]
   r <- resps[(3 * (i - 1) + 1):(3 * i)]
   
   # AIFS ensemble -> cumulative sum -> percentile bands
@@ -117,8 +162,13 @@ process_elev <- function(i) {
   c_laef <- cum_df(to_long(parse_hourly(r[[3]])))
   
   message(
-    "Elevation ",
-    elevs[i],
+    loc$city,
+    " (",
+    loc$lat,
+    ", ",
+    loc$long,
+    ") ",
+    loc$elev,
     " m: C-LAEF rows = ",
     nrow(c_laef),
     ", IFS rows = ",
@@ -126,14 +176,18 @@ process_elev <- function(i) {
   )
   
   list(
-    elev = elevs[i],
+    city = loc$city,
+    country = loc$country,
+    lat = loc$lat,
+    long = loc$long,
+    elev = loc$elev,
     bands = as.data.frame(bands),
     ifs = ifs,
     c_laef = c_laef
   )
 }
 
-res <- lapply(seq_along(elevs), process_elev)
+res <- lapply(seq_len(nrow(locs)), process_loc)
 
 # Axis / colour settings ---------------------------------------------------------
 day_ms <- 24 * 3600 * 1000
@@ -157,16 +211,16 @@ make_chart <- function(r) {
     "ECMWF AIFS ENS Prediction (51 Members); Init: ",
     init,
     "<br>",
-    coord$city,
+    r$city,
     ", ",
-    coord$country,
+    r$country,
     "; Elevation: ",
     r$elev,
     " m",
     " Lat: ",
-    round(coord$lat, 3),
+    round(r$lat, 3),
     " Lon: ",
-    round(coord$long, 3)
+    round(r$long, 3)
   )
   
   hc <- highchart() |>
