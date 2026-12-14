@@ -389,8 +389,10 @@ make_chart <- function(r) {
 charts <- lapply(res, make_chart)
 
 # Side by side ------------------------------------------------------------------
-grid <- layout_column_wrap(charts, width = 1/2)
+grid <- layout_column_wrap(!!!charts, width = 1/2)
+
+page <- page_fluid(grid)
 
 # Save ----------------------------------------------------------------------
 dir.create("output", showWarnings = FALSE)
-save_html(grid, "output/snowfall-forecast.html", libdir = "lib")
+save_html(page, "output/snowfall-forecast.html", libdir = "lib")
