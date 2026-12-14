@@ -9,6 +9,7 @@ library(collapse)
 # library(tidygeocoder)
 library(highcharter)
 library(htmltools)
+library(bslib)
 
 # Locations to compare (one row = one panel) ---------------------------------
 # Each panel has its own coordinates and elevation.
@@ -388,7 +389,7 @@ make_chart <- function(r) {
 charts <- lapply(res, make_chart)
 
 # Side by side ------------------------------------------------------------------
-grid <- hw_grid(charts, ncol = 2, rowheight = 550)
+grid <- layout_column_wrap(charts, width = 1/2)
 
 # Save ----------------------------------------------------------------------
 dir.create("output", showWarnings = FALSE)
